@@ -1,0 +1,42 @@
+FROM golang:1.24-alpine AS builder
+
+WORKDIR /app
+
+RUN apk add --no-cache git
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+
+RUN CGO_ENABLED=0 GOOS=linux go build -o worker cmd/worker/main.go
+
+# Install Playwright driver in builder stage
+RUN apk add --no-cache curl unzip
+RUN mkdir -p /root/.cache/ms-playwright-go/1.52.0 && \
+    cd /root/.cache/ms-playwright-go/1.52.0 && \
+    curl -L -o driver.zip "https://playwright.azureedge.net/builds/driver/playwright-1.52.0-linux-arm64.zip" && \
+    unzip -q driver.zip && \
+    rm driver.zip
+
+FROM mcr.microsoft.com/playwright:v1.52.0-jammy
+
+# Install timezone data non-interactively and dependencies
+ENV DEBIAN_FRONTEND=noninteractive
+ENV TZ=Asia/Tokyo
+RUN apt-get update && apt-get install -y tzdata ca-certificates unzip && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+
+# Create screenshots directory
+RUN mkdir -p /app/screenshots
+
+# Copy Go binary
+COPY --from=builder /app/worker .
+
+# Copy Playwright driver from builder
+COPY --from=builder /root/.cache/ms-playwright-go /root/.cache/ms-playwright-go
+
+ENV PLAYWRIGHT_DRIVER_PATH=/root/.cache/ms-playwright-go/1.52.0
+
+CMD ["./worker"]

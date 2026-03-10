@@ -1,0 +1,120 @@
+version: '3.8'
+
+services:
+  postgres:
+    image: postgres:15-alpine
+    container_name: krt-postgres
+    environment:
+      POSTGRES_USER: krt_user
+      POSTGRES_PASSWORD: krt_password
+      POSTGRES_DB: keywordtracker
+    ports:
+      - "5434:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U krt_user -d keywordtracker"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    container_name: krt-redis
+    ports:
+      - "6381:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+
+  backend-api:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.api
+    container_name: krt-api
+    environment:
+      - DATABASE_URL=postgresql://krt_user:krt_password@postgres:5432/keywordtracker?sslmode=disable
+      - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=${JWT_SECRET}
+      - JWT_ADMIN_SECRET=${JWT_ADMIN_SECRET}
+      - GOOGLE_ADS_DEVELOPER_TOKEN=${GOOGLE_ADS_DEVELOPER_TOKEN}
+      - GOOGLE_ADS_CLIENT_ID=${GOOGLE_ADS_CLIENT_ID}
+      - GOOGLE_ADS_CLIENT_SECRET=${GOOGLE_ADS_CLIENT_SECRET}
+      - GOOGLE_ADS_REFRESH_TOKEN=${GOOGLE_ADS_REFRESH_TOKEN}
+      - GOOGLE_ADS_CUSTOMER_ID=${GOOGLE_ADS_CUSTOMER_ID}
+      - DATAFORSEO_LOGIN=${DATAFORSEO_LOGIN}
+      - DATAFORSEO_PASSWORD=${DATAFORSEO_PASSWORD}
+      - STRIPE_SECRET_KEY=${STRIPE_SECRET_KEY}
+      - STRIPE_WEBHOOK_SECRET=${STRIPE_WEBHOOK_SECRET}
+      - SENDGRID_API_KEY=${SENDGRID_API_KEY}
+      - APP_ENV=development
+      - APP_PORT=8080
+      - TIMEZONE=Asia/Tokyo
+    ports:
+      - "8081:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+  backend-worker:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile.worker
+    container_name: krt-worker
+    environment:
+      - DATABASE_URL=postgresql://krt_user:krt_password@postgres:5432/keywordtracker?sslmode=disable
+      - REDIS_URL=redis://redis:6379/0
+      - JWT_SECRET=${JWT_SECRET}
+      - TIMEZONE=Asia/Tokyo
+      - PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+      - DATAFORSEO_LOGIN=${DATAFORSEO_LOGIN}
+      - DATAFORSEO_PASSWORD=${DATAFORSEO_PASSWORD}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_started
+    volumes:
+      - ./screenshots:/app/screenshots
+    command: ["./worker"]
+    cap_add:
+      - SYS_ADMIN
+    shm_size: '2gb'
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: krt-frontend
+    ports:
+      - "3011:3000"
+    environment:
+      - VITE_API_URL=
+    volumes:
+      - ./frontend:/app
+      - /app/node_modules
+    command: ["npm", "run", "dev"]
+
+  ngrok:
+    image: ngrok/ngrok:latest
+    container_name: krt-ngrok
+    restart: unless-stopped
+    command:
+      - "http"
+      - "http://frontend:3000"
+      - "--url"
+      - "https://marketing.ngrok-free.app"
+      - "--pooling-enabled"
+    environment:
+      - NGROK_AUTHTOKEN=2qFCLH7cd6MLnpdbsWyeLjKXW0f_5S2GEvEcL2jL79vwxWdkD
+    ports:
+      - "4041:4040"
+    depends_on:
+      - frontend
+
+volumes:
+  postgres_data:
+  redis_data:
+  screenshots:
